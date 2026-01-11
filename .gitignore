@@ -1,0 +1,9 @@
+build/
+sdkconfig
+sdkconfig.old
+*.swp
+*.swo
+*~
+.DS_Store
+dependencies.lock
+managed_components/

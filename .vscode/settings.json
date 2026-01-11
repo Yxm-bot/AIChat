@@ -1,0 +1,13 @@
+{
+    "idf.portWin": "COM3",
+    "idf.adapterTargetName": "esp32s3",
+    "idf.flashType": "UART",
+    "files.associations": {
+        "*.h": "c",
+        "*.c": "c"
+    },
+    "C_Cpp.intelliSenseEngine": "default",
+    "idf.openOcdConfigs": [
+        "board/esp32s3-builtin.cfg"
+    ]
+}
