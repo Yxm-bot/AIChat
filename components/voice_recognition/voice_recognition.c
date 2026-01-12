@@ -7,8 +7,6 @@
 #include "audio_recorder.h"
 #include "xfyun_asr.h"
 #include "xfyun_tts.h"
-#include "display.h"
-#include "chat_service.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,6 +38,8 @@ typedef struct {
     void *result_user_data;
     voice_state_callback_t state_cb;
     void *state_user_data;
+    voice_command_callback_t command_cb;
+    void *command_user_data;
 
     bool is_initialized;
     bool is_running;
@@ -94,29 +94,7 @@ static void set_state(voice_state_t new_state)
         ESP_LOGI(TAG, "State: %d -> %d", s_voice.state, new_state);
         s_voice.state = new_state;
 
-        // 更新显示
-        switch (new_state) {
-            case VOICE_STATE_IDLE:
-                display_centered("等待唤醒...");
-                break;
-            case VOICE_STATE_WAKEUP:
-                display_centered("我在听...");
-                break;
-            case VOICE_STATE_LISTENING:
-                display_centered("请说话...");
-                break;
-            case VOICE_STATE_RECOGNIZING:
-                display_centered("识别中...");
-                break;
-            case VOICE_STATE_PROCESSING:
-                display_centered("思考中...");
-                break;
-            case VOICE_STATE_RESPONDING:
-                // 显示由chat_service处理
-                break;
-        }
-
-        // 回调通知
+        // 通过回调通知外部，由外部决定如何显示UI
         if (s_voice.state_cb) {
             s_voice.state_cb(new_state, s_voice.state_user_data);
         }
@@ -222,12 +200,7 @@ static void on_asr_error(int error_code, const char *error_msg, void *user_data)
 {
     ESP_LOGE(TAG, "ASR error: code=%d, msg=%s", error_code, error_msg);
 
-    // 显示错误
-    char buf[64];
-    snprintf(buf, sizeof(buf), "识别错误:%d", error_code);
-    display_centered(buf);
-
-    // 延迟后恢复
+    // 延迟后恢复（状态回调会通知外部显示错误）
     vTaskDelay(pdMS_TO_TICKS(2000));
 
     // 根据状态恢复
@@ -249,27 +222,14 @@ static void process_command(const char *text)
     audio_recorder_stop();
     xfyun_asr_stop();
 
-    // 发送到AI对话服务
-    chat_response_t response = {0};
-    esp_err_t ret = chat_service_send(text, &response);
-
-    if (ret == ESP_OK && response.success && strlen(response.full_response) > 0) {
-        set_state(VOICE_STATE_RESPONDING);
-        // 显示回复
-        chat_service_display_on_oled(response.full_response);
-        ESP_LOGI(TAG, "AI response: %s", response.full_response);
-        // TTS播放AI回复
-        xfyun_tts_speak(response.full_response);
+    // 通过回调通知外部处理命令（AI对话、显示、TTS等由外部负责）
+    if (s_voice.command_cb) {
+        s_voice.command_cb(text, s_voice.command_user_data);
     } else {
-        display_centered("AI回复失败");
-        ESP_LOGE(TAG, "Chat service error");
-        // TTS播放错误提示
-        xfyun_tts_speak("抱歉，我没有听清楚");
+        ESP_LOGW(TAG, "No command callback registered, command ignored");
     }
 
-    // TTS播放完成后继续监听
-    set_state(VOICE_STATE_WAKEUP);
-    s_voice.wakeup_time = xTaskGetTickCount();
+    // 注意：不在这里恢复状态，由外部调用 voice_recognition_command_done() 恢复
 }
 
 // 音频数据回调
@@ -662,6 +622,22 @@ void voice_recognition_set_state_callback(voice_state_callback_t callback, void 
 {
     s_voice.state_cb = callback;
     s_voice.state_user_data = user_data;
+}
+
+void voice_recognition_set_command_callback(voice_command_callback_t callback, void *user_data)
+{
+    s_voice.command_cb = callback;
+    s_voice.command_user_data = user_data;
+}
+
+void voice_recognition_command_done(void)
+{
+    // 外部处理完命令后调用此函数，恢复监听状态
+    if (s_voice.state == VOICE_STATE_PROCESSING || s_voice.state == VOICE_STATE_RESPONDING) {
+        set_state(VOICE_STATE_WAKEUP);
+        s_voice.wakeup_time = xTaskGetTickCount();
+        ESP_LOGI(TAG, "Command done, resuming listening");
+    }
 }
 
 void voice_recognition_deinit(void)

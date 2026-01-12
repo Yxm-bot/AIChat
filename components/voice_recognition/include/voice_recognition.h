@@ -56,6 +56,9 @@ typedef void (*voice_result_callback_t)(const char *text, bool is_wake_word, voi
 // 状态变化回调
 typedef void (*voice_state_callback_t)(voice_state_t state, void *user_data);
 
+// 命令处理回调（识别到有效命令文本时触发，由外部处理AI对话等逻辑）
+typedef void (*voice_command_callback_t)(const char *command_text, void *user_data);
+
 /**
  * @brief 获取默认配置
  * @return 默认配置（需要填入讯飞API凭证）
@@ -111,6 +114,19 @@ void voice_recognition_set_result_callback(voice_result_callback_t callback, voi
  * @param user_data 用户数据
  */
 void voice_recognition_set_state_callback(voice_state_callback_t callback, void *user_data);
+
+/**
+ * @brief 设置命令处理回调
+ * @param callback 回调函数（识别到命令后由外部处理AI对话）
+ * @param user_data 用户数据
+ */
+void voice_recognition_set_command_callback(voice_command_callback_t callback, void *user_data);
+
+/**
+ * @brief 通知命令处理完成，恢复监听
+ * @note 外部处理完命令后调用此函数，让语音模块继续监听
+ */
+void voice_recognition_command_done(void);
 
 /**
  * @brief 释放资源

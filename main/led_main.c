@@ -24,6 +24,65 @@
 
 static const char *TAG = "MAIN";
 
+// ========== 语音识别回调函数 ==========
+
+/**
+ * @brief 语音状态变化回调 - 负责UI显示
+ */
+static void on_voice_state_changed(voice_state_t state, void *user_data)
+{
+    switch (state) {
+        case VOICE_STATE_IDLE:
+            display_centered("等待唤醒...");
+            break;
+        case VOICE_STATE_WAKEUP:
+            display_centered("我在听...");
+            break;
+        case VOICE_STATE_LISTENING:
+            display_centered("请说话...");
+            break;
+        case VOICE_STATE_RECOGNIZING:
+            display_centered("识别中...");
+            break;
+        case VOICE_STATE_PROCESSING:
+            display_centered("思考中...");
+            break;
+        case VOICE_STATE_RESPONDING:
+            // 显示由命令回调处理
+            break;
+    }
+}
+
+/**
+ * @brief 语音命令回调 - 负责AI对话和TTS播放
+ */
+static void on_voice_command(const char *command_text, void *user_data)
+{
+    ESP_LOGI(TAG, "Voice command received: %s", command_text);
+
+    // 发送到AI对话服务
+    chat_response_t response = {0};
+    esp_err_t ret = chat_service_send(command_text, &response);
+
+    if (ret == ESP_OK && response.success && strlen(response.full_response) > 0) {
+        // 显示AI回复
+        chat_service_display_on_oled(response.full_response);
+        ESP_LOGI(TAG, "AI response: %s", response.full_response);
+        // TTS播放AI回复
+        xfyun_tts_speak(response.full_response);
+    } else {
+        display_centered("AI回复失败");
+        ESP_LOGE(TAG, "Chat service error");
+        // TTS播放错误提示
+        xfyun_tts_speak("抱歉，我没有听清楚");
+    }
+
+    // 通知语音模块命令处理完成，恢复监听
+    voice_recognition_command_done();
+}
+
+// ======================================
+
 void app_main(void)
 {
     ESP_LOGI(TAG, "=== ESP32-S3 启动 ===");
@@ -124,6 +183,10 @@ void app_main(void)
             voice_cfg.mic_data_pin = 3;    // SD  -> GPIO 3
 
             if (voice_recognition_init(&voice_cfg) == ESP_OK) {
+                // 注册回调函数（解耦：UI显示和AI对话由main层处理）
+                voice_recognition_set_state_callback(on_voice_state_changed, NULL);
+                voice_recognition_set_command_callback(on_voice_command, NULL);
+
                 voice_recognition_start();
                 ESP_LOGI(TAG, "Voice recognition started (wake word: 小爱同学)");
             } else {
