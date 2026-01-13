@@ -13,6 +13,7 @@
 #include "voice_recognition.h"
 #include "audio_player.h"
 #include "xfyun_tts.h"
+#include "intent_dispatcher.h"
 
 // ========== 讯飞语音识别配置 ==========
 // 请在讯飞开放平台注册获取: https://www.xfyun.cn/
@@ -54,27 +55,51 @@ static void on_voice_state_changed(voice_state_t state, void *user_data)
 }
 
 /**
- * @brief 语音命令回调 - 负责AI对话和TTS播放
+ * @brief 语音命令回调 - 意图分层处理
+ *
+ * 处理逻辑：
+ * 1. 本地指令（时间、天气、音量等）- 直接本地处理，不消耗token
+ * 2. 聊天模式切换指令 - 进入/退出聊天模式
+ * 3. 聊天模式下的未识别文本 - 发送到AI，消耗token
+ * 4. 普通模式下的未识别文本 - 提示用户，不消耗token
  */
 static void on_voice_command(const char *command_text, void *user_data)
 {
     ESP_LOGI(TAG, "Voice command received: %s", command_text);
 
-    // 发送到AI对话服务
-    chat_response_t response = {0};
-    esp_err_t ret = chat_service_send(command_text, &response);
+    // 1. 先尝试意图分发（本地处理，不消耗token）
+    intent_response_t intent_resp = intent_execute(command_text);
 
-    if (ret == ESP_OK && response.success && strlen(response.full_response) > 0) {
-        // 显示AI回复
-        chat_service_display_on_oled(response.full_response);
-        ESP_LOGI(TAG, "AI response: %s", response.full_response);
-        // TTS播放AI回复
-        xfyun_tts_speak(response.full_response);
+    if (intent_resp.handled) {
+        // 本地意图已处理（包括聊天模式切换）
+        ESP_LOGI(TAG, "Intent handled locally: %s", intent_resp.tts_text);
+        display_centered(intent_resp.display_text);
+        if (strlen(intent_resp.tts_text) > 0) {
+            xfyun_tts_speak(intent_resp.tts_text);
+        }
     } else {
-        display_centered("AI回复失败");
-        ESP_LOGE(TAG, "Chat service error");
-        // TTS播放错误提示
-        xfyun_tts_speak("抱歉，我没有听清楚");
+        // 2. 未识别的意图，检查是否在聊天模式
+        if (intent_is_chat_mode()) {
+            // 聊天模式：发送到AI（消耗token）
+            ESP_LOGI(TAG, "Chat mode: sending to AI");
+            chat_response_t ai_resp = {0};
+            esp_err_t ret = chat_service_send(command_text, &ai_resp);
+
+            if (ret == ESP_OK && ai_resp.success && strlen(ai_resp.full_response) > 0) {
+                chat_service_display_on_oled(ai_resp.full_response);
+                ESP_LOGI(TAG, "AI response: %s", ai_resp.full_response);
+                xfyun_tts_speak(ai_resp.full_response);
+            } else {
+                display_centered("AI回复失败");
+                ESP_LOGE(TAG, "Chat service error");
+                xfyun_tts_speak("抱歉，我没有理解你的意思");
+            }
+        } else {
+            // 普通模式：不消耗token，提示用户
+            ESP_LOGI(TAG, "Normal mode: unknown command ignored");
+            display_centered("我不明白");
+            xfyun_tts_speak("抱歉，我不明白，你可以说开始聊天进入聊天模式");
+        }
     }
 
     // 通知语音模块命令处理完成，恢复监听
@@ -124,6 +149,11 @@ void app_main(void)
             ESP_LOGI(TAG, "AI Chat service initialized");
         } else {
             ESP_LOGW(TAG, "AI Chat service init failed (API key may be missing)");
+        }
+
+        // 初始化意图分发模块
+        if (intent_dispatcher_init() == ESP_OK) {
+            ESP_LOGI(TAG, "Intent dispatcher initialized");
         }
 
         ESP_LOGI(TAG, "====================================");

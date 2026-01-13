@@ -1,0 +1,15 @@
+idf_component_register(
+    SRCS
+        "intent_dispatcher.c"
+        "intent_rules.c"
+        "handlers/time_handler.c"
+        "handlers/weather_handler.c"
+        "handlers/volume_handler.c"
+        "handlers/system_handler.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        services
+        audio_player
+        wifi_manager
+)
